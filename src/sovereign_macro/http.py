@@ -18,7 +18,12 @@ IMF_HOSTS = {'imf.org', 'www.imf.org'}
 LIQUIDITY_HOSTS = {'markets.newyorkfed.org', 'www.jsda.or.jp'}
 ISSUER_HOSTS = {'debtmanagement.treasury.govt.nz', 'www.deutsche-finanzagentur.de', 'www.aft.gouv.fr',
                 'www.debtagency.be', 'www.nationalbanken.dk', 'nbs.sk'}
-BROWSER_HOSTS = LIQUIDITY_HOSTS | ISSUER_HOSTS
+# Official yield hosts that reject default library clients (BPstat 403, RBNZ browser check).
+YIELD_BROWSER_HOSTS = {'bpstat.bportugal.pt', 'www.rbnz.govt.nz'}
+BROWSER_HOSTS = LIQUIDITY_HOSTS | ISSUER_HOSTS | YIELD_BROWSER_HOSTS
+RIKSBANK_SWEA_HOST = 'api.riksbank.se'
+# Anonymous SWEA traffic is limited to five calls per minute per IP.
+RIKSBANK_MIN_INTERVAL = 13.0
 DEFAULT_TIMEOUT = (5, 15)
 IMF_TIMEOUT = (10, 30)
 LIQUIDITY_TIMEOUT = 20
@@ -45,13 +50,22 @@ class HttpClient:
         self.budget=budget
         self.attempts=attempts
         self.records=[]
+        self._riksbank_last_request=None
 
     @staticmethod
     def _is_imf(url):
         return (urlparse(url).hostname or '').lower() in IMF_HOSTS
 
     def _request(self, method, url, body, headers):
-        host=(urlparse(url).hostname or '').lower()
+        parsed=urlparse(url)
+        host=(parsed.hostname or '').lower()
+        if host==RIKSBANK_SWEA_HOST and parsed.path.startswith('/swea/'):
+            last=self._riksbank_last_request
+            if last is not None:
+                elapsed=time.monotonic()-last
+                if elapsed<RIKSBANK_MIN_INTERVAL:
+                    time.sleep(RIKSBANK_MIN_INTERVAL-elapsed)
+            self._riksbank_last_request=time.monotonic()
         timeout=IMF_TIMEOUT if self._is_imf(url) else LIQUIDITY_TIMEOUT if host in BROWSER_HOSTS else DEFAULT_TIMEOUT
         transport=self.imf_transport if self._is_imf(url) else self.browser_transport if host in BROWSER_HOSTS else None
         if transport is not None:

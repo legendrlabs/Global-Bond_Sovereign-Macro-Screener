@@ -55,7 +55,7 @@ countries:
     yield_type: unverified
     baseline_compatible: false
     redistribution: pending
-    reason: SOURCE_NOT_IMPLEMENTED_OR_UNVERIFIED
+    reason: RBNZ_B2_WORKBOOK_UNVERIFIED
 - iso3: KOR
   wgb_slug: south-korea
   name: 한국
@@ -280,12 +280,13 @@ countries:
   currency_from: '2000-01-01'
   fx_continuity: true
   yield:
-    adapter: unavailable
-    series: ''
-    yield_type: unverified
-    baseline_compatible: false
+    adapter: bpstat
+    series: '12099457'
+    yield_type: residual_maturity_average
+    baseline_compatible: true
+    baseline_definition_note: 연구용 5년물 비교; Banco de Portugal BPstat 고정금리 국채 잔존만기 5년 일별 평균 수익률(원천 LSEG), 종목 선정·가중 방식 미확인으로 단일 benchmark 또는 constant maturity와 동일하다고 보지 않음
+    baseline_definition_source: https://bpstat.bportugal.pt/serie/12099457
     redistribution: allowed
-    reason: SOURCE_NOT_IMPLEMENTED_OR_UNVERIFIED
     redistribution_review:
       evidence_url: https://bpstat.bportugal.pt/avisos-legais
       reviewed_on: '2026-10-05'
