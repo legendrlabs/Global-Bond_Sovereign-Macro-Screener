@@ -101,7 +101,8 @@ class PublicationScopeTests(unittest.TestCase):
         for iso in ('PRT','HRV'):
             c=next(c for c in config['countries']['countries'] if c['iso3']==iso)
             self.assertEqual(c['yield']['redistribution'],'allowed')
-            self.assertFalse(c['yield']['baseline_compatible'])
+            # PRT BPstat 12099457 is an approved exploratory Baseline proxy (2026-12); HRV G8b is monthly-only.
+            self.assertEqual(c['yield']['baseline_compatible'],iso=='PRT')
             self.assertNotIn('2026-09-10',c['yield']['redistribution_review']['notice'])
         result=evaluate(config,demo_bundle(config,self.day),self.day,public_output=True,demo=True)
         for r in result['rows']:
@@ -119,7 +120,7 @@ class PublicationScopeTests(unittest.TestCase):
             redistribution='allowed',url='https://bpstat.bportugal.pt/data/v1/domains/26/datasets/690b7b36fd36c0dbe249c48cbbc39524/?series_ids=12099457&obs_last_n=5')
         r=next(r for r in evaluate(config,b,self.day,public_output=True)['rows'] if r['iso3']=='PRT')
         self.assertIsNotNone(r['yield_5y'])
-        self.assertFalse(r['usable_baseline'])
+        self.assertTrue(r['usable_baseline'])  # definition approved for exploratory Baseline since 2026-12
         c['yield']['series']='other'
         r=next(r for r in evaluate(config,b,self.day,public_output=True)['rows'] if r['iso3']=='PRT')
         self.assertIsNone(r['yield_5y'])

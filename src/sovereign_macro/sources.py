@@ -3,7 +3,6 @@ import csv
 from datetime import timedelta, date, datetime
 from io import StringIO, BytesIO
 import re
-import time
 import zipfile
 import calendar
 from html.parser import HTMLParser
@@ -244,6 +243,101 @@ def parse_israel(body,series):
         rows.append((period,value))
     return rows
 
+# --- Portugal: Banco de Portugal BPstat (JSON-stat 2.0) ---------------------------------
+BPSTAT_PRT_DATASET='https://bpstat.bportugal.pt/data/v1/domains/26/datasets/690b7b36fd36c0dbe249c48cbbc39524/'
+BPSTAT_PRT_CONTRACT={  # dimension id -> exact category label observed 2026-12-12
+    '18':'LSEG','19':'Prices','23':'Yield on TB (Treasury Bonds)','29':'Average',
+    '40':'Daily','45':'5 years','63':'Portugal','70':'Percentage'}
+
+def _jsonstat_labels(dimension):
+    category=(dimension or {}).get('category',{})
+    labels=category.get('label',{}) or {}
+    index=category.get('index',[])
+    keys=sorted(index,key=index.get) if isinstance(index,dict) else list(index)
+    if not keys: keys=list(labels)
+    return keys,[labels.get(k,k) for k in keys]
+
+def parse_bpstat(data,series):
+    if series!='12099457': raise DataError('BPSTAT_SERIES_CONTRACT')
+    if not isinstance(data,dict) or data.get('class')!='dataset' or str(data.get('version'))!='2.0':
+        raise DataError('BPSTAT_JSONSTAT_SCHEMA')
+    listed=[str(s.get('id')) for s in (data.get('extension',{}) or {}).get('series',[]) if isinstance(s,dict)]
+    if listed!=[series]: raise DataError('BPSTAT_SERIES_MISSING_OR_DUPLICATE')
+    ids=list(data.get('id') or []); sizes=list(data.get('size') or [])
+    dims=data.get('dimension') or {}
+    if len(ids)!=len(sizes) or len(set(ids))!=len(ids) or set(ids)!=set(BPSTAT_PRT_CONTRACT)|{'reference_date'}:
+        raise DataError('BPSTAT_DIMENSION_SCHEMA')
+    for dim,size in zip(ids,sizes):
+        if dim!='reference_date' and size!=1: raise DataError('BPSTAT_DIMENSION_SCHEMA')
+    for dim,expected in BPSTAT_PRT_CONTRACT.items():
+        _,labels=_jsonstat_labels(dims.get(dim))
+        if labels!=[expected]: raise DataError('BPSTAT_DEFINITION_CONTRACT')
+    days,_=_jsonstat_labels(dims.get('reference_date'))
+    if not days or len(days)!=sizes[ids.index('reference_date')] or len(days)!=len(set(days)):
+        raise DataError('BPSTAT_DIMENSION_SCHEMA')
+    values=data.get('value')
+    if isinstance(values,dict):  # JSON-stat sparse form
+        values=[values.get(str(i)) for i in range(len(days))]
+    if not isinstance(values,list) or len(values)!=len(days): raise DataError('BPSTAT_VALUE_SCHEMA')
+    rows=[]
+    for day,raw in zip(days,values):
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}',str(day)): raise DataError('BPSTAT_DATE_SCHEMA')
+        if raw is None: continue
+        value=numeric(raw)
+        if value is None: raise DataError('BPSTAT_VALUE_SCHEMA')
+        rows.append((str(day),value))
+    return rows
+
+# --- New Zealand: RBNZ Wholesale interest rates (B2) daily close -------------------------
+RBNZ_B2_DAILY_CLOSE='https://www.rbnz.govt.nz/-/media/project/sites/rbnz/files/statistics/series/b/b2/hb2-daily-close.xlsx'
+
+def _cell_text(value):
+    return re.sub(r'\s+',' ',str(value)).strip() if value is not None else ''
+
+def parse_rbnz_b2(body,series):
+    """Select the 5-year secondary-market government bond *closing* yield by exact Series Id.
+    The header text of that column must describe a 5-year government bond closing yield in %."""
+    prefix='RBNZ_B2:'
+    if not series.startswith(prefix) or len(series)<=len(prefix): raise DataError('RBNZ_SERIES_CONTRACT')
+    series_id=series[len(prefix):]
+    w=openpyxl.load_workbook(BytesIO(body),read_only=True,data_only=True)
+    try:
+        if 'Data' not in w.sheetnames: raise DataError('RBNZ_SHEET_SCHEMA')
+        rows=[[c for c in r] for r in w['Data'].iter_rows(values_only=True)]
+    finally: w.close()
+    first=next((i for i,r in enumerate(rows) if r and isinstance(r[0],(datetime,date))),None)
+    if not first: raise DataError('RBNZ_DATE_SCHEMA')
+    header=rows[:first]
+    id_rows=[r for r in header if r and _cell_text(r[0]).lower() in ('series id','series_id','series ids')]
+    if len(id_rows)!=1: raise DataError('RBNZ_HEADER_SCHEMA')
+    ids=[_cell_text(v) for v in id_rows[0]]
+    if ids.count(series_id)!=1: raise DataError('RBNZ_SERIES_MISSING_OR_DUPLICATE')
+    col=ids.index(series_id)
+    context=[]  # own cell, else nearest label to the left (merged group headers)
+    for r in header:
+        if r is id_rows[0]: continue
+        text=''
+        for j in range(min(col,len(r)-1),0,-1):
+            if _cell_text(r[j]): text=_cell_text(r[j]); break
+        if text: context.append(text)
+    joined=' | '.join(context).lower()
+    if ('government bond' not in joined or 'clos' not in joined or not re.search(r'\b5[ -]?year',joined)
+            or 'inflation' in joined or 'swap' in joined or '%' not in joined):
+        raise DataError('RBNZ_DEFINITION_CONTRACT')
+    result=[]
+    for r in rows[first:]:
+        if not r or r[0] is None: continue
+        if not isinstance(r[0],(datetime,date)): raise DataError('RBNZ_DATE_SCHEMA')
+        day=r[0].date().isoformat() if isinstance(r[0],datetime) else r[0].isoformat()
+        raw=r[col] if len(r)>col else None
+        if raw is None or (isinstance(raw,str) and raw.strip() in ('','-','..')): continue
+        value=numeric(raw)
+        if value is None: raise DataError('RBNZ_VALUE_SCHEMA')
+        result.append((day,value))
+    if result and max(abs(v) for _,v in result[-20:])<0.5:
+        raise DataError('RBNZ_UNIT_SCHEMA')  # percent stored as a fraction would look like 0.04
+    return result,' | '.join(context)
+
 def select_latest_month(rows,as_of):
     # Only complete months; preserve the actual monthly period in Observation.
     eligible=[]
@@ -348,9 +442,6 @@ def collect_yield(client,country,as_of,tenor=5):
         if 'maturity 5 years' not in metadata.get('longDescription','') or metadata.get('seriesClosed') is not False:
             raise DataError('RIKSBANK_SERIES_METADATA')
         if tenor!=5: raise DataError('TENOR_NOT_IMPLEMENTED')
-        elapsed=time.monotonic()-getattr(client,'riksbank_last_request',0)
-        if elapsed<1: time.sleep(1-elapsed)
-        client.riksbank_last_request=time.monotonic()
         url=f'https://api.riksbank.se/swea/v1/Observations/{series}/{start}/{as_of}'
         parser=lambda p:parse_riksbank(p.json())
     elif adapter=='rba':
@@ -401,6 +492,17 @@ def collect_yield(client,country,as_of,tenor=5):
         url=f'https://edge.boi.gov.il/FusionEdgeServer/sdmx/v2/data/dataflow/BOI.STATISTICS/ZCM/1.0/{series}?startPeriod={monthly_start}'
         parser=lambda p:parse_israel(p.body,series)
         frequency='monthly'
+    elif adapter=='bpstat':
+        if tenor!=5: raise DataError('TENOR_NOT_IMPLEMENTED')
+        url=BPSTAT_PRT_DATASET+f'?lang=EN&series_ids={series}&obs_last_n=15'
+        parser=lambda p:parse_bpstat(p.json(),series)
+    elif adapter=='rbnz':
+        if tenor!=5: raise DataError('TENOR_NOT_IMPLEMENTED')
+        url=RBNZ_B2_DAILY_CLOSE
+        def parser(p):
+            rows,descriptor=parse_rbnz_b2(p.body,series)
+            notes.update({day:'rbnz_b2_column='+descriptor for day,_ in rows})
+            return rows
     else: raise DataError(route.get('reason','ADAPTER_UNAVAILABLE'))
     p=client.fetch(url,method='POST' if body else 'GET',body=body)
     period,value=(select_latest_month if frequency=='monthly' else select_latest)(parser(p),as_of)

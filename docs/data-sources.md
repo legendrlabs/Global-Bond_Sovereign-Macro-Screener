@@ -26,7 +26,12 @@ This initial release deliberately distinguishes researched candidates from calla
 
 | CZE | CNB monthly bulletin TABLE_2B:5Y:monthly_average | Published narrative of monthly residual-maturity basket; reference month distinct from edition | Monthly frequency fails daily gate |
 
-NZL, BGR, IRL, DNK, LTU, HRV, SVN, AUT, PRT remain unimplemented slots. Some already have promising researched files, but research coverage is not implementation coverage. The source research document contains those candidates.
+- PRT — BPstat dataset 690b7b36fd36c0dbe249c48cbbc39524, series 12099457 (JSON-stat 2.0): fixed-rate Treasury bonds, residual maturity 5 years, daily average, percent; upstream LSEG. Baseline: yes, disclosed research proxy (2026-12).
+- NZL — RBNZ B2 describes the NZFMA 17:10 indicative close for the 5-year benchmark, published with a one-day lag. The XLSX parser is staged only: the official workbook returned HTTP 403 during live verification, so the Series ID and column layout are unconfirmed. NZL remains on validated WGB fallback until the workbook is verified. Redistribution pending.
+
+BGR, IRL, DNK, LTU, HRV, SVN, AUT remain unimplemented slots. DNK has no 5-year benchmark (issuance concentrates on 2Y/10Y) and Statistics Denmark DNRENTD carries no bond yields, so WGB fallback is structural. HRV G8b publishes only monthly averages of daily yields (released around the 10th of the following month), which cannot pass the seven-day daily gate; it stays a WGB-fallback country. Some already have promising researched files, but research coverage is not implementation coverage. The source research document contains those candidates.
+
+Riksbank SWEA anonymous access allows 5 calls per minute per IP. The Riksbank route spaces every call, including the Series metadata request, by `RIKSBANK_MIN_INTERVAL` (13 s) to reduce HTTP 429s, including when an individual request is retried. BPstat and RBNZ hosts use the browser-compatible transport with requests fallback.
 
 ## Provenance and fallback
 
