@@ -1,6 +1,6 @@
 {
-  "request_id": "2026-12-16-global-bond-weekly-0",
+  "request_id": "2026-12-17-global-bond-weekly-1",
   "workflow": "weekly",
-  "reason": "initial trigger file",
-  "requested_by": "GPT"
+  "reason": "Muse plugin trigger test after GPT path registration",
+  "requested_by": "Muse"
 }
